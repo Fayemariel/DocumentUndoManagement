@@ -1,18 +1,21 @@
 package documentundomanagement;
 
-// UndoAction inherits the properties of ActionRecord
+/**
+ * Record of an undo. It inherits from ActionRecord and also remembers
+ * which edit was undone.
+ */
 public class UndoAction extends ActionRecord {
 
-    // Stores the ID of the edit that was undone
-    private int undoneActionId;
+    // ID of the edit that was undone
+    private final int undoneActionId;
 
-    // Constructor for creating an UndoAction record
+    // Same constructor signature as before, so existing code keeps working
     public UndoAction(int actionId, int undoneActionId) {
 
-        // Set the action type and description using the parent class
-        super(actionId, "UNDO", "Previous edit was undone");
+        // Uses the shared TYPE_UNDO constant so the sorter and the
+        // "Deleted" display name in ActionRecord always match
+        super(actionId, TYPE_UNDO, "Previous edit was undone (Edit #" + undoneActionId + ")");
 
-        // Store the ID of the original edit
         this.undoneActionId = undoneActionId;
     }
 
