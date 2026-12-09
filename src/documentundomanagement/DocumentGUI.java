@@ -1,5 +1,13 @@
 package documentundomanagement;
-
+import java.io.File;
+import java.io.IOException;
+import java.security.GeneralSecurityException;
+import java.util.Arrays;
+import javax.swing.JFileChooser;
+import javax.swing.JOptionPane;
+import javax.swing.JPasswordField;
+import javax.swing.filechooser.FileNameExtensionFilter;
+        
 public class DocumentGUI extends javax.swing.JFrame {
 
     private static final String SEARCH_PLACEHOLDER = "Enter keyword here...";
@@ -87,11 +95,15 @@ public class DocumentGUI extends javax.swing.JFrame {
             txtHistory.setText("");
         });
 
-        // "Log out" button
+                // "Log out" button
         logout.addActionListener(e -> {
             new LoginFrame().setVisible(true);
             this.dispose();
         });
+
+        // Connect Open File / Save File / Export History
+        addFileButtons();
+    
     }
 
     // Rebuilds the inside of the Action History panel:
@@ -143,6 +155,199 @@ public class DocumentGUI extends javax.swing.JFrame {
 
         currentKeyword = keyword;
         refreshHistory();
+    } 
+        // ------------------------------------------------------------------
+    // File handling and encryption
+    // ------------------------------------------------------------------
+
+    // Connects the buttons you added in the Design view
+    private void addFileButtons() {
+        btnOpenFile.addActionListener(e -> openFile());
+        btnSaveFile.addActionListener(e -> saveFile());
+        btnExport.addActionListener(e -> exportHistory());
+    }
+
+    // SAVE FILE: current editor text -> .txt or encrypted .enc
+    private void saveFile() {
+
+        String text = txtDocument.getText();
+
+        if (text.trim().isEmpty() || text.equals(DOCUMENT_PLACEHOLDER)) {
+            JOptionPane.showMessageDialog(this, "There is no document text to save.");
+            return;
+        }
+
+        saveTextToFile(text, "document");
+    }
+
+    // EXPORT HISTORY: the whole Action History -> .txt or encrypted .enc
+    private void exportHistory() {
+
+        if (documentManager.getHistoryCount() == 0) {
+            JOptionPane.showMessageDialog(this, "There is no history to export.");
+            return;
+        }
+
+        saveTextToFile(documentManager.getGroupedHistory("All", ""), "action-history");
+    }
+
+    // Asks whether to encrypt, asks for the file name, then writes the file
+    private void saveTextToFile(String content, String suggestedName) {
+
+        int answer = JOptionPane.showConfirmDialog(
+                this,
+                "Encrypt this file with a password?",
+                "Save File",
+                JOptionPane.YES_NO_CANCEL_OPTION);
+
+        if (answer == JOptionPane.CANCEL_OPTION || answer == JOptionPane.CLOSED_OPTION) {
+            return;
+        }
+
+        boolean encrypted = (answer == JOptionPane.YES_OPTION);
+        String extension = encrypted ? FileHandler.ENCRYPTED_EXTENSION : FileHandler.TEXT_EXTENSION;
+
+        JFileChooser chooser = new JFileChooser();
+        chooser.setDialogTitle("Save File");
+        chooser.setSelectedFile(new File(suggestedName + extension));
+
+        if (chooser.showSaveDialog(this) != JFileChooser.APPROVE_OPTION) {
+            return;
+        }
+
+        File file = chooser.getSelectedFile();
+
+        if (!file.getName().toLowerCase().endsWith(extension)) {
+            file = new File(file.getPath() + extension);
+        }
+
+        if (file.exists()) {
+            int overwrite = JOptionPane.showConfirmDialog(
+                    this,
+                    file.getName() + " already exists. Replace it?",
+                    "Confirm Replace",
+                    JOptionPane.YES_NO_OPTION);
+
+            if (overwrite != JOptionPane.YES_OPTION) {
+                return;
+            }
+        }
+
+        char[] password = null;
+
+        if (encrypted) {
+            password = askPassword("Enter a password to encrypt the file:", true);
+
+            if (password == null) {
+                return;
+            }
+        }
+
+        try {
+            if (encrypted) {
+                FileHandler.writeEncrypted(file, content, password);
+            } else {
+                FileHandler.writeText(file, content);
+            }
+
+            JOptionPane.showMessageDialog(this, "Saved: " + file.getName());
+
+        } catch (IOException | GeneralSecurityException ex) {
+            JOptionPane.showMessageDialog(
+                    this, "Could not save the file: " + ex.getMessage(),
+                    "Error", JOptionPane.ERROR_MESSAGE);
+        } finally {
+            if (password != null) {
+                Arrays.fill(password, '\0');
+            }
+        }
+    }
+
+    // OPEN FILE: loads a .txt or .enc file into the editor.
+    // The opened text is also saved as an edit, so Undo can go back.
+    private void openFile() {
+
+        JFileChooser chooser = new JFileChooser();
+        chooser.setDialogTitle("Open File");
+        chooser.setFileFilter(new FileNameExtensionFilter(
+                "Document files (*.txt, *.enc)", "txt", "enc"));
+
+        if (chooser.showOpenDialog(this) != JFileChooser.APPROVE_OPTION) {
+            return;
+        }
+
+        File file = chooser.getSelectedFile();
+        String text;
+        char[] password = null;
+
+        try {
+            if (FileHandler.isEncryptedFile(file)) {
+                password = askPassword("This file is encrypted. Enter its password:", false);
+
+                if (password == null) {
+                    return;
+                }
+
+                text = FileHandler.readEncrypted(file, password);
+            } else {
+                text = FileHandler.readText(file);
+            }
+
+        } catch (GeneralSecurityException ex) {
+            JOptionPane.showMessageDialog(
+                    this, ex.getMessage(), "Cannot Open File", JOptionPane.ERROR_MESSAGE);
+            return;
+
+        } catch (IOException ex) {
+            JOptionPane.showMessageDialog(
+                    this, "Could not read the file: " + ex.getMessage(),
+                    "Error", JOptionPane.ERROR_MESSAGE);
+            return;
+
+        } finally {
+            if (password != null) {
+                Arrays.fill(password, '\0');
+            }
+        }
+
+        txtDocument.setText(text);
+        documentManager.editDocument(text);
+        refreshHistory();
+    }
+
+    // Password prompt. Returns null if cancelled or invalid.
+    // confirm = true asks the user to type the password twice (for saving).
+    private char[] askPassword(String message, boolean confirm) {
+
+        JPasswordField first = new JPasswordField(20);
+        JPasswordField second = new JPasswordField(20);
+
+        Object[] form = confirm
+                ? new Object[]{message, first, "Confirm password:", second}
+                : new Object[]{message, first};
+
+        int choice = JOptionPane.showConfirmDialog(
+                this, form, "Password",
+                JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE);
+
+        if (choice != JOptionPane.OK_OPTION) {
+            return null;
+        }
+
+        char[] password = first.getPassword();
+
+        if (password.length == 0) {
+            JOptionPane.showMessageDialog(this, "Password cannot be empty.");
+            return null;
+        }
+
+        if (confirm && !Arrays.equals(password, second.getPassword())) {
+            JOptionPane.showMessageDialog(this, "Passwords do not match.");
+            Arrays.fill(password, '\0');
+            return null;
+        }
+
+        return password;
     }
 
     @SuppressWarnings("unchecked")
@@ -161,6 +366,8 @@ public class DocumentGUI extends javax.swing.JFrame {
         saveEdit = new javax.swing.JButton();
         Undo = new javax.swing.JButton();
         logout = new javax.swing.JButton();
+        btnOpenFile = new javax.swing.JButton();
+        btnSaveFile = new javax.swing.JButton();
         banner = new javax.swing.JLabel();
         jPanel1 = new javax.swing.JPanel();
         jLabel1 = new javax.swing.JLabel();
@@ -169,6 +376,7 @@ public class DocumentGUI extends javax.swing.JFrame {
         edit = new javax.swing.JButton();
         btnClear = new javax.swing.JButton();
         jLabel2 = new javax.swing.JLabel();
+        btnExport = new javax.swing.JButton();
         background = new javax.swing.JLabel();
 
         setDefaultCloseOperation(javax.swing.WindowConstants.EXIT_ON_CLOSE);
@@ -267,7 +475,17 @@ public class DocumentGUI extends javax.swing.JFrame {
         logout.setBackground(new java.awt.Color(140, 140, 211));
         logout.setForeground(new java.awt.Color(255, 255, 255));
         logout.setText("Log out");
-        pnlSidebar.add(logout, new org.netbeans.lib.awtextra.AbsoluteConstraints(723, 20, 90, -1));
+        pnlSidebar.add(logout, new org.netbeans.lib.awtextra.AbsoluteConstraints(730, 20, 90, -1));
+
+        btnOpenFile.setBackground(new java.awt.Color(140, 140, 211));
+        btnOpenFile.setForeground(new java.awt.Color(255, 255, 255));
+        btnOpenFile.setText("Open File");
+        pnlSidebar.add(btnOpenFile, new org.netbeans.lib.awtextra.AbsoluteConstraints(550, 20, -1, -1));
+
+        btnSaveFile.setBackground(new java.awt.Color(140, 140, 211));
+        btnSaveFile.setForeground(new java.awt.Color(255, 255, 255));
+        btnSaveFile.setText("Save File");
+        pnlSidebar.add(btnSaveFile, new org.netbeans.lib.awtextra.AbsoluteConstraints(640, 20, -1, -1));
 
         banner.setIcon(new javax.swing.ImageIcon(getClass().getResource("/documentundomanagement/image/newheader.png"))); // NOI18N
         pnlSidebar.add(banner, new org.netbeans.lib.awtextra.AbsoluteConstraints(0, 0, 840, 60));
@@ -329,6 +547,8 @@ public class DocumentGUI extends javax.swing.JFrame {
                 .addContainerGap(289, Short.MAX_VALUE))
         );
 
+        btnExport.setText("Export History");
+
         javax.swing.GroupLayout jPanel1Layout = new javax.swing.GroupLayout(jPanel1);
         jPanel1.setLayout(jPanel1Layout);
         jPanel1Layout.setHorizontalGroup(
@@ -336,7 +556,9 @@ public class DocumentGUI extends javax.swing.JFrame {
             .addGroup(jPanel1Layout.createSequentialGroup()
                 .addGap(14, 14, 14)
                 .addComponent(jLabel1)
-                .addContainerGap(javax.swing.GroupLayout.DEFAULT_SIZE, Short.MAX_VALUE))
+                .addPreferredGap(javax.swing.LayoutStyle.ComponentPlacement.RELATED, javax.swing.GroupLayout.DEFAULT_SIZE, Short.MAX_VALUE)
+                .addComponent(btnExport)
+                .addGap(27, 27, 27))
             .addGroup(javax.swing.GroupLayout.Alignment.TRAILING, jPanel1Layout.createSequentialGroup()
                 .addContainerGap()
                 .addComponent(jPanel2, javax.swing.GroupLayout.DEFAULT_SIZE, javax.swing.GroupLayout.DEFAULT_SIZE, Short.MAX_VALUE)
@@ -345,8 +567,13 @@ public class DocumentGUI extends javax.swing.JFrame {
         jPanel1Layout.setVerticalGroup(
             jPanel1Layout.createParallelGroup(javax.swing.GroupLayout.Alignment.LEADING)
             .addGroup(jPanel1Layout.createSequentialGroup()
-                .addGap(15, 15, 15)
-                .addComponent(jLabel1)
+                .addGroup(jPanel1Layout.createParallelGroup(javax.swing.GroupLayout.Alignment.LEADING)
+                    .addGroup(jPanel1Layout.createSequentialGroup()
+                        .addGap(15, 15, 15)
+                        .addComponent(jLabel1))
+                    .addGroup(jPanel1Layout.createSequentialGroup()
+                        .addContainerGap()
+                        .addComponent(btnExport)))
                 .addPreferredGap(javax.swing.LayoutStyle.ComponentPlacement.RELATED)
                 .addComponent(jPanel2, javax.swing.GroupLayout.DEFAULT_SIZE, javax.swing.GroupLayout.DEFAULT_SIZE, Short.MAX_VALUE)
                 .addContainerGap())
@@ -458,6 +685,9 @@ public class DocumentGUI extends javax.swing.JFrame {
     private javax.swing.JLabel background;
     private javax.swing.JLabel banner;
     private javax.swing.JButton btnClear;
+    private javax.swing.JButton btnExport;
+    private javax.swing.JButton btnOpenFile;
+    private javax.swing.JButton btnSaveFile;
     private javax.swing.JButton btnSearch;
     private javax.swing.JButton edit;
     private javax.swing.JLabel jLabel1;
